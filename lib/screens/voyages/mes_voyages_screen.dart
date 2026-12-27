@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../avis/avis_screen.dart';
 import '../../config/app_config.dart';
+import '../../services/paiement_agence_service.dart';
 import '../../services/tarif_service.dart';
 import '../../utils/format_trajet.dart';
 import '../../widgets/tk/tk.dart';
@@ -292,6 +293,14 @@ class _MesVoyagesScreenState extends State<MesVoyagesScreen>
       ) async {
     final id = reservation['id'];
 
+    // Option 3 active côté serveur : paiement MTN direct à l'agence.
+    // Sinon, parcours habituel ci-dessous, inchangé.
+    if (await PaiementAgenceService.actif()) {
+      await _payerParAgence(reservation);
+      return;
+    }
+    if (!mounted) return;
+
     final confirmed =
     await showDialog<bool>(
       context: context,
@@ -397,6 +406,30 @@ class _MesVoyagesScreenState extends State<MesVoyagesScreen>
         _payingReservation = false;
       });
     }
+  }
+
+// ============================================================
+// PAIEMENT — OPTION 3 (MTN DIRECT À L'AGENCE)
+// ============================================================
+
+  Future<void> _payerParAgence(Map<String, dynamic> reservation) async {
+    final trajet = reservation['trajet'];
+    final prix = trajet is Map ? double.tryParse('${trajet['prix']}') ?? 0 : 0;
+    final places = int.tryParse('${reservation['nombre_places']}') ?? 1;
+    final total = (prix + TarifService.fraisParBillet) * places;
+
+    if (!mounted) return;
+    final transaction = await TkPaiementAgenceSheet.ouvrir(
+      context,
+      corps: {'reservation_id': reservation['id']},
+      montant: TkMontantDetail.formater(total),
+    );
+
+    if (transaction?['statut'] == 'finalisee') {
+      _showMessage('Paiement confirmé.', isError: false);
+    }
+    await _loadReservations();
+    await _loadAchats();
   }
 
 // ============================================================
