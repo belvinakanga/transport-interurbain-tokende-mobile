@@ -113,6 +113,26 @@ TkToast.attente(context, 'Paiement en cours de validation');
 TkToast.erreur(context,  'Paiement refusé');
 ```
 
+### Paiement direct à l'agence — option 3 (désactivé par défaut)
+
+`PaiementAgenceService.actif()` lit `GET /paiements-agence/configuration`.
+Si le serveur répond `actif: true` (drapeau `TOKENDE_PAIEMENT_AGENCES_ACTIF`
+du backend), le Mobile Money de l'écran Paiement et « Payer » dans Mes
+voyages passent par `TkPaiementAgenceSheet` au lieu de `/achats`,
+`/reservations/{id}/payer` ou OpenPay. Sinon, rien ne change. Activer
+l'option ne demande **aucune nouvelle version** de l'application.
+
+- MTN seulement (« Airtel · bientôt » grisé) ;
+- `POST /paiements-agence` (corps du tunnel ou `reservation_id` +
+  `telephone`), l'argent va directement sur le compte MTN de l'agence ;
+- suivi `GET /paiements-agence/{reference}` toutes les 5 s, 3 min au plus ;
+- `finalisee` = succès ; `echouee`/`erreur` = « Réessayer » ;
+  `a_rembourser` = payé sans billet, l'agence rembourse.
+
+Code : `lib/services/paiement_agence_service.dart`,
+`lib/widgets/tk/tk_paiement_agence_sheet.dart`. Détails serveur :
+`docs/paiement-agences.md` du backend.
+
 ## Les frais de service
 
 Le voyageur paie le prix de l'agence **plus 100 FCFA de frais de service

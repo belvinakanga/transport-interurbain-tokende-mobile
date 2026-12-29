@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import '../../config/app_config.dart';
+import '../../services/paiement_agence_service.dart';
 import '../../services/tarif_service.dart';
 import '../home/home_screen.dart';
 
@@ -84,6 +85,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
   // comme les autres modes, et le backend valide sans paiement réel.
   final bool _useOpenPay = AppConfig.paiementEnLigneActif;
 
+  // Option 3 : paiement MTN MoMo direct à l'agence. Décidé par le serveur
+  // (/paiements-agence/configuration) ; faux = parcours habituel inchangé.
+  bool _paiementAgence = PaiementAgenceService.actifConnu;
+
   bool _isProcessing = false;
 
   // ============================================================
@@ -101,6 +106,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
   // ============================================================
   // BUILD
   // ============================================================
+
+  @override
+  void initState() {
+    super.initState();
+    PaiementAgenceService.actif().then((actif) {
+      if (mounted && actif != _paiementAgence) {
+        setState(() => _paiementAgence = actif);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -296,7 +311,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
           valeur: 'mobile_money',
           icone: Icons.smartphone_rounded,
           titre: 'Mobile Money',
-          sousTitre: 'MTN Money ou Airtel Money',
+          sousTitre: _paiementAgence
+              ? 'MTN Mobile Money'
+              : 'MTN Money ou Airtel Money',
         ),
         const SizedBox(height: AppSpacing.xs),
         _moyen(
@@ -371,6 +388,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
   // ============================================================
 
   Widget _sectionMobileMoney() {
+    if (_paiementAgence) return _sectionMtnAgence();
+
     return TkCard(
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
@@ -411,6 +430,48 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     'de confirmation sur ce numéro.'
                 : 'Mode test : l’achat est validé sans paiement réel. '
                     'Aucune demande de confirmation ne sera envoyée.',
+            style: AppText.petit(context).copyWith(fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Option 3 : MTN seulement, versé directement à l'agence.
+  Widget _sectionMtnAgence() {
+    return TkCard(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Opérateur', style: AppText.label(context)),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(child: _operateur('MTN', 'MTN Money')),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Opacity(
+                  opacity: 0.45,
+                  child: IgnorePointer(
+                    child: _operateur('AIRTEL', 'Airtel · bientôt'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          TkField(
+            label: 'Numéro MTN Mobile Money',
+            placeholder: '242066203420',
+            controller: _phoneController,
+            clavier: TextInputType.phone,
+            iconeGauche: Icons.phone_outlined,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Le paiement est versé directement à l’agence. Vous recevrez une '
+            'demande de confirmation MTN sur ce numéro.',
             style: AppText.petit(context).copyWith(fontSize: 12),
           ),
         ],
@@ -969,6 +1030,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
       // REQUÊTE API
       // ========================================================
 
+      // Option 3 active : paiement MTN direct à l'agence, dans sa
+      // propre feuille. Le reste de ce parcours n'est pas utilisé.
+      if (selectedPaymentMethod == 'mobile_money' && _paiementAgence) {
+        await _payerParAgence(data);
+        return;
+      }
+
       late http.Response response;
       if (selectedPaymentMethod == 'mobile_money' && _useOpenPay) {
         // Appel OpenPay via backend Laravel
@@ -1086,6 +1154,30 @@ class _PaymentScreenState extends State<PaymentScreen> {
         });
       }
     }
+  }
+
+  // ============================================================
+  // OPTION 3 — PAIEMENT MTN DIRECT À L'AGENCE
+  // ============================================================
+
+  Future<void> _payerParAgence(Map<String, dynamic> data) async {
+    final transaction = await TkPaiementAgenceSheet.ouvrir(
+      context,
+      corps: data,
+      montant: _totalAvecFrais,
+      telephone: _phoneController.text,
+    );
+
+    if (!mounted || transaction?['statut'] != 'finalisee') return;
+
+    final achat = transaction?['achat'];
+    _showPaymentSuccess(
+      jsonEncode({
+        'data': {
+          'reference': achat is Map ? achat['reference'] : null,
+        },
+      }),
+    );
   }
 
   // ============================================================
